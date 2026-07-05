@@ -1,0 +1,4 @@
+allowBuilds:
+  # sharp is Next's optional image-optimizer native dep; approve its
+  # postinstall so pnpm's verify-deps-before-run check passes.
+  sharp: true

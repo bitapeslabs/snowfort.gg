@@ -1,0 +1,44 @@
+/**
+ * Lazy WASM WebProvider singleton — mirrors subfrost-app's
+ * AlkanesSDKContext provider construction (dummy wallet + proxied URLs).
+ *
+ * The vendor app never holds keys: the provider's `walletCreate()` dummy
+ * wallet only satisfies the SDK's "a wallet must be loaded" requirement so
+ * `alkanesExecuteWithStrings` can build UNSIGNED PSBTs against the connected
+ * SUBFROST address. The SUBFROST popup patches + signs them.
+ *
+ * The WASM module is imported dynamically so it never executes during SSR
+ * (the wasm-bindgen glue runs `__wbindgen_start()` eagerly at module load).
+ */
+
+import { NETWORK_TO_PROVIDER, getRpcUrl, type VendorNetwork } from './config';
+
+type WebProvider = import('./alkanes-web-sys/alkanes_web_sys').WebProvider;
+
+const providers = new Map<string, Promise<WebProvider>>();
+
+export function getWebProvider(network: VendorNetwork): Promise<WebProvider> {
+  if (typeof window === 'undefined') {
+    return Promise.reject(new Error('WebProvider is browser-only'));
+  }
+  let cached = providers.get(network);
+  if (!cached) {
+    cached = (async () => {
+      const mod = await import('./alkanes-web-sys/alkanes_web_sys');
+      const proxyUrl = `${window.location.origin}${getRpcUrl(network)}`;
+      const provider = new mod.WebProvider(NETWORK_TO_PROVIDER[network] ?? 'mainnet', {
+        jsonrpc_url: proxyUrl,
+        bitcoin_rpc_url: proxyUrl,
+        data_api_url: proxyUrl,
+        // Espo JSON-RPC for the SDK's `utxo_source: 'espo'` coin selection
+        // (mainnet only — same gating as subfrost-app's AlkanesSDKContext).
+        ...(network === 'mainnet' ? { espo_rpc_url: `${proxyUrl}/espo` } : {}),
+      });
+      provider.walletCreate();
+      return provider;
+    })();
+    providers.set(network, cached);
+    cached.catch(() => providers.delete(network));
+  }
+  return cached;
+}
